@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.tuners;
+package org.firstinspires.ftc.teamcode.tuning;
 
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
@@ -15,7 +15,7 @@ public class FlyWheelTuner extends OpMode {
 
     public DcMotorEx shooter;
     public double lowVelocity = 300;
-    public double highvelocity = 1090;
+    public double highvelocity = 1100;
     double curTargetVelocity = lowVelocity;
     double F = 0;
     double P = 0;
