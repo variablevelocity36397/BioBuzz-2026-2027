@@ -33,5 +33,5 @@ dependencies {
     implementation('com.acmerobotics.dashboard:dashboard:0.5.1') {
         exclude group: 'org.firstinspires.ftc'
     }
-    implementation 'com.skeletonarmyftc.marrow:core:1.2.0'
+    implementation 'com.skeletonarmyftc.marrow:core:1.2.5'   // 1.2.5+ needed for Weaver (pollen code)
 }

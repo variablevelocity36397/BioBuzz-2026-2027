@@ -16,6 +16,7 @@ dependencies {
     implementation 'org.firstinspires.ftc:Vision:11.2.1'
     implementation 'androidx.appcompat:appcompat:1.2.0'
 
-    implementation 'com.pedropathing:revhub:3.0.2'
+    // TEMPORARY (offline): 3.0.2 isn't downloaded on this laptop yet. Put back to 3.0.2 after a sync WITH internet. Don't push this.
+    implementation 'com.pedropathing:revhub:3.0.0'
     implementation 'com.pedropathing:tuning:1.0.0'
 }
