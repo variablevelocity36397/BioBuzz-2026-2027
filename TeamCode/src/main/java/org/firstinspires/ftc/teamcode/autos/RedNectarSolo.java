@@ -279,31 +279,31 @@ public class RedNectarSolo extends OpMode {
     }
 
     public Path prepFlowerPath() {
-        return Paths.line(otherSide, prepFlower).constant(Math.toRadians(90))
+        return Paths.line(otherSide, prepFlower).linear(Math.toRadians(180), Math.toRadians(90))
                 .with(Constants.foresightConfig.maxVelocityConstraint.at(40.0));
     }
 
     public Path intakeFlowerPath() {
-        return Paths.line(prepFlower, flower).constant(Math.toRadians(90))
+        return Paths.line(prepFlower, flower).linear(Math.toRadians(90), Math.toRadians(90))
                 .with(Constants.foresightConfig.maxVelocityConstraint.at(30.0));
     }
 
     public Path prepFlower2Path() {
-        return Paths.curve(flower, prepFlower2Control, prepFlower2).constant(Math.toRadians(180))
+        return Paths.curve(flower, prepFlower2Control, prepFlower2).linear(Math.toRadians(90), Math.toRadians(180))
                 .with(Constants.foresightConfig.maxVelocityConstraint.at(48.0));
     }
 
     public Path intakeFlower2Path() {
-        return Paths.line(prepFlower2, flower2).constant(Math.toRadians(180))
+        return Paths.line(prepFlower2, flower2).linear(Math.toRadians(180), Math.toRadians(180))
                 .with(Constants.foresightConfig.maxVelocityConstraint.at(30.0));
     }
 
     public Path shootPath() {
-        return Paths.line(flower2, shoot).constant(Math.toRadians(180))
+        return Paths.line(flower2, shoot).linear(Math.toRadians(180), Math.toRadians(180))
                 .with(Constants.foresightConfig.maxVelocityConstraint.at(50.0));
     }
 
     public Path parkPath() {
-        return Paths.line(shoot, park).constant(Math.toRadians(180));
+        return Paths.line(shoot, park).linear(Math.toRadians(180), Math.toRadians(180));
     }
 }
