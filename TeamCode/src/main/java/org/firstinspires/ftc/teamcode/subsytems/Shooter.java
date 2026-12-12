@@ -12,6 +12,13 @@ public class Shooter {
     private final double step;
     private boolean on;
     private double velocity;
+    private double appliedP = Double.NaN, appliedF = Double.NaN;
+
+    // Tuned P/F per target velocity, ascending by velocity. Between rows P and F blend linearly; outside they hold the end row.
+    static final double[][] PIDF_TABLE = {
+            // velocity, P, F
+            {1970, 110, 15.6}, // tuned 2026-12-04
+    };
 
     public Shooter(HardwareMap hw, double startVelocity, double step) {
         motor = hw.get(DcMotorEx.class, "shooter");
@@ -20,7 +27,6 @@ public class Shooter {
         this.step = step;
         motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
         motor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        motor.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, new PIDFCoefficients(230, 0, 0, 17.4570));
     }
 
     public void toggle() { on = !on; }
@@ -41,9 +47,28 @@ public class Shooter {
 
     public void update() {
         if (on) {
+            double[] pf = pidfFor(velocity);
+            if (pf[0] != appliedP || pf[1] != appliedF) { // only on change: each write is a slow hub command
+                motor.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, new PIDFCoefficients(pf[0], 0, 0, pf[1]));
+                appliedP = pf[0];
+                appliedF = pf[1];
+            }
             motor.setVelocity(velocity);
         } else {
             motor.setPower(0);
         }
+    }
+
+    /** {P, F} for a target velocity from PIDF_TABLE. */
+    static double[] pidfFor(double v) {
+        double[][] t = PIDF_TABLE;
+        if (v <= t[0][0]) return new double[]{t[0][1], t[0][2]};
+        for (int i = 0; i < t.length - 1; i++) {
+            if (v <= t[i + 1][0]) {
+                double k = (v - t[i][0]) / (t[i + 1][0] - t[i][0]);
+                return new double[]{t[i][1] + k * (t[i + 1][1] - t[i][1]), t[i][2] + k * (t[i + 1][2] - t[i][2])};
+            }
+        }
+        return new double[]{t[t.length - 1][1], t[t.length - 1][2]};
     }
 }

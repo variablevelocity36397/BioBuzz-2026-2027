@@ -26,8 +26,8 @@ import java.util.List;
  */
 @TeleOp(name = "Test Ball Weaver", group = "Test")
 public class TestBallWeaver extends OpMode {
-    // Red garden: SimpleRedAuto's garden pose (blue 130, 133.1, 0 rotated 180 deg about field center)
-    public static double START_X = 14, START_Y = 10.9, START_HEADING_DEG = 180;
+    // Red garden, same as AimTable.Alliance.RED: robot faces +y (90, "forward" in the visualizer); 180 was wrong (2026-12-05)
+    public static double START_X = 14, START_Y = 10.9, START_HEADING_DEG = 90;
     // Hive keep-out rectangle (field inches): X/Y = its CENTER, W along x, H along y. Must be measured; the robot won't drive while any is NaN.
     public static double HIVE_X = 70.7, HIVE_Y = 70.7, HIVE_W = 50, HIVE_H = 46;
     public static double INTAKE_WIDTH = 10;  // in

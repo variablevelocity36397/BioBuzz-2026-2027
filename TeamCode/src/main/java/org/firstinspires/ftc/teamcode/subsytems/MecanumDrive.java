@@ -13,7 +13,7 @@ public class MecanumDrive {
         fr = hw.get(DcMotor.class, "frwheel");
         bl = hw.get(DcMotor.class, "blwheel");
         br = hw.get(DcMotor.class, "brwheel");
-        fl.setDirection(DcMotorSimple.Direction.REVERSE);
+        br.setDirection(DcMotorSimple.Direction.REVERSE);
     }
 
     public void drive(double y, double x, double rx, double speed) {

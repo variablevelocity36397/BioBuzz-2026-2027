@@ -2,97 +2,159 @@ package org.firstinspires.ftc.teamcode.teleop;
 
 import android.annotation.SuppressLint;
 
-import com.qualcomm.robotcore.eventloop.opmode.OpMode;
-import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.pedropathing.math.Pose;
 import com.pedropathing.revhub.localizers.PinpointLocalizer;
+import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Servo;
+import com.qualcomm.robotcore.hardware.ServoImplEx;
 import com.qualcomm.robotcore.util.ElapsedTime;
+import com.qualcomm.robotcore.util.Range;
 
-import java.util.EnumSet;
-
+import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
+import org.firstinspires.ftc.teamcode.sensors.four_pollen;
+import org.firstinspires.ftc.teamcode.subsytems.AimTable;
 import org.firstinspires.ftc.teamcode.subsytems.MecanumDrive;
 import org.firstinspires.ftc.teamcode.subsytems.Intake;
+import org.firstinspires.ftc.teamcode.subsytems.MotorToggle;
 import org.firstinspires.ftc.teamcode.subsytems.ServoToggle;
 import org.firstinspires.ftc.teamcode.subsytems.Shooter;
-import org.firstinspires.ftc.teamcode.subsytems.Transfer;
-import org.firstinspires.ftc.teamcode.subsytems.TurretLimelight;
-import org.firstinspires.ftc.teamcode.subsytems.TurretTrack;
+import org.firstinspires.ftc.teamcode.subsytems.Turret;
 
+/**
+ * Odometry aim (same as TeleopAimTable's odo mode, no camera): the aim table sets turret, hood and flywheel speed from
+ * the robot's pose. Init: turret must face front (zeroed there), robot on the garden start pose; dpad left/right = alliance.
+ * Always aims at our alliance's goals: the goal follows the robot's half (red frame y < 72 = the recorded goal, else
+ * the one reflected across y = 72, AimTable.lookupOther). GP2 B toggles override: GP2 L1/R1 = hood -/+ 5 deg, GP2 right stick X =
+ * turret (soft limits kept); speed still from the table. Empty table = turret front, hood start, SHOOTER_VELOCITY.
+ */
 @TeleOp(name = "TeleOp", group = "TeleOp")
 public class Teleop extends OpMode {
-    // Starts down (init), R1 toggles up. Set on robot 2026-11-25
-    private static final double ADJUSTABLE_INTAKE_DOWN = 0.635;
-    private static final double ADJUSTABLE_INTAKE_UP = 0.275;
-
-    private static final double SLOW_SPEED = 0.45;
+    private static final double SLOW_SPEED = 0.4;
     private static final double TURN_SCALE = 0.85;
-    private static final double SHOOTER_VELOCITY = 1100;
+    public static final double SHOOTER_VELOCITY = 1970; // used only when the aim table is empty
     private static final double SPIN_UP_TOLERANCE = 12.5;
-    private static final double MANUAL_TURRET_POWER = 0.35; // tune on robot (breaks away at ~0.07)
-    private static final double TRIGGER_HOLD_S = 0.25;
-    // Garden poses, same as SimpleBlueAuto / SimpleRedAuto (red = blue rotated 180 deg about the field center)
-    private static final Pose BLUE_GARDEN = new Pose(130, 133.1, 0);
-    private static final Pose RED_GARDEN = new Pose(144 - 130, 144 - 133.1, Math.PI);
+    private static final double READY_VELOCITY_TOLERANCE = 40; // ticks/s either side of target = "at speed" for the light
+    // GUESS: deg the turret may be off its target and still count as aimed; too small = light flickers red while
+    // the turret settles/wobbles, too big = light goes green while still visibly off target
+    private static final double READY_TURRET_TOLERANCE_DEG = 3;
+    private static final double LIGHT_RED = 0.279, LIGHT_GREEN = 0.5; // goBILDA RGB indicator servo positions
+    public static final double FLOWER_INTAKE_UP = 0.8;
+    public static final double FLOWER_INTAKE_DOWN = 0.2;
+    // GUESS: s after going down before the flower intake goes limp; too short = goes limp before it reaches the bottom,
+    // too long = holds a bit longer
+    public static final double FLOWER_INTAKE_LIMP_DELAY = 0.5;
+    public static final double ADJUSTABLE_INTAKE_UP = 0.55;
+    public static final double ADJUSTABLE_INTAKE_DOWN = 0.66;
+    public static final double ADJUSTABLE_INTAKE_STEP_DELAY = 0.25; // s between each third on the way down
+    // GUESS: s after the last third before the servo goes limp; too short = goes limp before it reaches the bottom, too long = holds a bit longer
+    public static final double ADJUSTABLE_INTAKE_LIMP_DELAY = 0.15;
+    public static final double POLLEN_SEEN_TIME = 0.025; // s pollen must be seen before the intake auto-lifts
+    // X feed: transfer on 0-FEED_PULSE_1_END s, off, on FEED_PULSE_2_START-FEED_END s (shared with the autos)
+    public static final double FEED_PULSE_1_END = 0.2, FEED_PULSE_2_START = 0.6, FEED_END = 1.0;
+    public static final double HOOD_START_DEG = 50.2; // = servo 0.82, the old hood start; used when the table is empty
+    private static final double OVERRIDE_HOOD_STEP_DEG = 5;
+    // GUESS: full stick = this many deg/s of turret target; too high = hard to aim finely (turret speed itself is capped by Turret.MAX_POWER)
+    private static final double OVERRIDE_TURRET_RATE = 90;
+    // GUESS: deadband (in) either side of midfield so the goal doesn't flip back and forth on the line; too small =
+    // turret swings between goals while driving along midfield, too big = keeps aiming at the old goal a bit past the line
+    public static final double MIDFIELD_Y = 72, MIDFIELD_DEADBAND = 3;
 
     private MecanumDrive drive;
     private Shooter shooter;
     private final ElapsedTime spinUpTimer = new ElapsedTime();
     private double spinUpTime = -1; // -1 = not at speed yet
-    private Intake intake;
-    private Transfer transfer;
-    private ServoToggle adjustableIntake;
+    private DcMotorEx intake;
+    private static final double INTAKE_JAM_AMPS = 7; // forward intake at or over this...
+    private static final double INTAKE_JAM_TIME = 0.1; // ...for this many s straight = jam
+    private static final double INTAKE_UNJAM_TIME = 0.08; // s reversed before running forward again
+    private boolean unjamming;
+    private final ElapsedTime unjamTimer = new ElapsedTime();
+    private final ElapsedTime jamTimer = new ElapsedTime(); // time the current has been at/over the limit
+    private MotorToggle transfer;
+    private ServoToggle flowerIntake; // off = up, on = down
+    private ServoImplEx adjustableIntake;
+    private boolean adjustableIntakeLimp;
+    private boolean adjustableIntakeUp;
+    private final ElapsedTime adjustableIntakeTimer = new ElapsedTime();
+    private four_pollen pollen;
+    private boolean pollenHeld;
+    private final ElapsedTime pollenTimer = new ElapsedTime();
+    private Servo hood;
     private PinpointLocalizer localizer;
-    private TurretLimelight turret;
-    private boolean turretTracking = true;
-    private boolean turretManual;
-    private final ElapsedTime trackHold = new ElapsedTime(), zeroHold = new ElapsedTime();
-    private boolean trackHoldDone, zeroHoldDone; // each hold fires once
+    private Turret turret;
+    private Servo rgbIndicator;
+    private AimTable table;
+    private AimTable.Alliance alliance = AimTable.Alliance.RED;
+    private boolean otherGoal; // true = aiming at our mirrored goal (robot on the y > 72 half, red frame)
+    private boolean override;
+    private double hoodDeg = HOOD_START_DEG;
+    private double turretDeg; // turret target, deg (+ = left)
+    private final ElapsedTime loopTimer = new ElapsedTime();
     private final ElapsedTime transferTimer = new ElapsedTime();
-    // Shot snapshot: taken on the X press, then the whole 1 s transfer is tracked. Held on screen until the next shot.
-    private boolean shotStarted;
-    private String shotSnapshot = "none yet";
-    private final EnumSet<TurretLimelight.Mode> shotModes = EnumSet.noneOf(TurretLimelight.Mode.class);
-    private double shotMaxError;
-    private int shotMinTags;
+    private boolean sequenceActive; // true during the X feed sequence; a field so it lasts across loops
+    boolean flag = true;
 
     @Override
     public void init() {
         drive = new MecanumDrive(hardwareMap);
         shooter = new Shooter(hardwareMap, SHOOTER_VELOCITY, 0); // fixed velocity, no step
-        intake = new Intake(hardwareMap);
-        transfer = new Transfer(hardwareMap, 0.7);
+        intake = hardwareMap.get(DcMotorEx.class, "intake");
+        transfer = new MotorToggle(hardwareMap, "transfer", true, 0.8); // feeds at 0.8; idle power set each loop
         // Moves to the start position during init
-        adjustableIntake = new ServoToggle(hardwareMap.get(Servo.class, "adjustableintake"),
-                ADJUSTABLE_INTAKE_DOWN, ADJUSTABLE_INTAKE_UP);
-        adjustableIntake.update();
+        flowerIntake = new ServoToggle(hardwareMap.get(Servo.class, "flowerintake2"), FLOWER_INTAKE_UP, FLOWER_INTAKE_DOWN,
+                FLOWER_INTAKE_LIMP_DELAY); // limp once down
+        adjustableIntake = hardwareMap.get(ServoImplEx.class, "adjustableintake");
+        adjustableIntake.setPosition(ADJUSTABLE_INTAKE_DOWN);
+        pollen = new four_pollen(hardwareMap);
+        hood = hardwareMap.get(Servo.class, "hood");
+        hood.setPosition(AimTable.hoodServo(hoodDeg)); // clipped to the hood's stall limits
         localizer = new PinpointLocalizer(hardwareMap, Constants.localizerConfig);
-        turret = new TurretLimelight(hardwareMap); // servos unpowered until start()
-        turret.resetEncoder(); // assumes the turret faces forward at init
+        turret = new Turret(hardwareMap); // zeroes here: turret must face front
+        rgbIndicator = hardwareMap.get(Servo.class, "rgbIndicator");
+        table = new AimTable();
     }
 
     @Override
     public void init_loop() {
-        if (gamepad1.xWasPressed()) turret.setAlliance(TurretTrack.Alliance.BLUE);
-        if (gamepad1.bWasPressed()) turret.setAlliance(TurretTrack.Alliance.RED);
-        telemetry.addData("ALLIANCE", turret.getAlliance());
-        telemetry.addLine("X (Square) = BLUE, B (Circle) = RED");
-        telemetry.addLine("Point the turret straight forward by hand before pressing play.");
-        telemetry.addData("Start pose", turret.getAlliance().start);
-        telemetry.addData("Turret angle from init (deg)", "%.1f", turret.getAngleDeg());
+        if (gamepad1.dpadLeftWasPressed() || gamepad2.dpadLeftWasPressed()) alliance = AimTable.Alliance.BLUE;
+        if (gamepad1.dpadRightWasPressed() || gamepad2.dpadRightWasPressed()) alliance = AimTable.Alliance.RED;
+        telemetry.addLine("Turret must face FRONT now (zeroed at init). Robot on the garden start pose.");
+        telemetry.addData("Alliance (dpad left = blue, right = red)", alliance);
+        telemetry.addData("Aim table rows", table.rows().size());
         telemetry.update();
     }
 
     @Override
     public void start() {
-        localizer.setPose(turret.getAlliance().start);
-        turret.zero();
+        localizer.setPose(alliance.start);
+        loopTimer.reset();
+
     }
 
     @SuppressLint("DefaultLocale")
     @Override
     public void loop() {
+        double dt = loopTimer.seconds();
+        loopTimer.reset();
+        // GP2 dpad re-localizes to a corner, seen from our driver side (red frame, flipped for blue): robot pushed into the
+        // corner with its back on the end wall, same offsets as the garden start pose
+        // read all four every loop so an unread press isn't replayed next loop
+        boolean dl = gamepad2.dpadLeftWasPressed(), dr = gamepad2.dpadRightWasPressed(),
+                du = gamepad2.dpadUpWasPressed(), dd = gamepad2.dpadDownWasPressed();
+        Pose corner = dl ? new Pose(14, 10.9, Math.toRadians(90))       // near left = red start
+                : dr ? new Pose(130, 10.9, Math.toRadians(90))          // near right
+                : du ? new Pose(130, 133.1, Math.toRadians(-90))        // far right
+                : dd ? new Pose(14, 133.1, Math.toRadians(-90))         // far left
+                : null;
+        if (corner != null) localizer.setPose(AimTable.toRed(corner, alliance)); // toRed is its own inverse
+        localizer.update();
+        Pose pose = localizer.state().pose();
+        double redY = AimTable.toRed(pose, alliance).y();
+        otherGoal = redY > MIDFIELD_Y + MIDFIELD_DEADBAND || (otherGoal && redY >= MIDFIELD_Y - MIDFIELD_DEADBAND);
+
         // hold R2 for slow mode
         boolean slowMode = gamepad1.right_trigger > 0.2;
         drive.drive(-gamepad1.left_stick_y, gamepad1.left_stick_x, gamepad1.right_stick_x * TURN_SCALE,
@@ -103,98 +165,146 @@ public class Teleop extends OpMode {
             spinUpTimer.reset();
             spinUpTime = -1;
         }
-        // wasPressed() consumes the press, so read it once and drive both intakes together
-        if (gamepad1.bWasPressed()) intake.toggle();
-        // Transfer only runs while the shooter is on
+        // toggle intake
+        if (gamepad1.bWasPressed()) {
+            unjamming = false; // a driver press overrides an unjam in progress
+            if (flag) {
+                intake.setPower(1);
+            } else {
+                intake.setPower(0);
+            }
+            flag = !flag;
+        }
+        // reverse intake. no matter what, if u reverse intake, next forward intake will alwyas power it forward
+        if (gamepad2.aWasPressed()) {
+            unjamming = false;
+            flag = true;
+            intake.setPower(-1);
+        }
+        // Jam: running forward with current at the limit for 0.1 s = reverse 0.08 s, then forward again
+        boolean overCurrent = !unjamming && intake.getPower() > 0 && intake.getCurrent(CurrentUnit.AMPS) >= INTAKE_JAM_AMPS;
+        if (!overCurrent) jamTimer.reset();
+        if (unjamming && unjamTimer.seconds() >= INTAKE_UNJAM_TIME) {
+            unjamming = false;
+            intake.setPower(1);
+        } else if (overCurrent && jamTimer.seconds() >= INTAKE_JAM_TIME) {
+            unjamming = true;
+            unjamTimer.reset();
+            intake.setPower(-1);
+        }
+        // Transfer only runs while the shooter is on: X feeds twice (on 0-0.2 s, off 0.4 s, on 0.6-1.0 s)
         if (gamepad1.xWasPressed() && shooter.isOn()) {
             transferTimer.reset();
-            shotStarted = true; // snapshot after this loop's turret update
             transfer.set(true);
+            sequenceActive = true;
         }
-        // Checked every loop so the transfer stops 1 s after the press, or right away if the shooter turns off
-        if (transfer.isOn() && (transferTimer.seconds() >= 1 || !shooter.isOn())) transfer.set(false);
-        if (gamepad1.rightBumperWasPressed()) adjustableIntake.toggle();
 
-        // Limelight when tags are seen, odometry otherwise. Driver override: gamepad2 A turns tracking off (turret holds forward).
-        // Soft limits apply in every mode.
-        if (gamepad2.aWasPressed()) turretTracking = !turretTracking;
-        // GP2: a bumper press takes manual control, hold L2 0.25 s = back to auto track, hold R2 0.25 s = re-zero turret
-        if (gamepad2.leftBumperWasPressed() | gamepad2.rightBumperWasPressed()) turretManual = true;
-        if (gamepad2.left_trigger < 0.5) { trackHold.reset(); trackHoldDone = false; }
-        else if (!trackHoldDone && trackHold.seconds() >= TRIGGER_HOLD_S) {
-            trackHoldDone = true;
-            turretManual = false;
-            turretTracking = true;
+        double t = transferTimer.seconds();
+        if (!shooter.isOn() || t >= FEED_END) sequenceActive = false;
+
+        if (t > FEED_PULSE_1_END && t < FEED_PULSE_2_START) transfer.set(false);
+        if (t > FEED_PULSE_2_START && t < FEED_END && sequenceActive) transfer.set(true);
+        if (transfer.isOn() && (t >= FEED_END || !sequenceActive)) transfer.set(false);
+        // Flower intake: GP2 Triangle moves it up/down
+        if (gamepad2.yWasPressed()) flowerIntake.toggle();
+        // Adjustable intake: GP1 Triangle moves it up/down
+        if (gamepad1.yWasPressed()) {
+            adjustableIntakeUp = !adjustableIntakeUp;
+            adjustableIntakeTimer.reset();
         }
-        if (gamepad2.right_trigger < 0.5) { zeroHold.reset(); zeroHoldDone = false; }
-        else if (!zeroHoldDone && zeroHold.seconds() >= TRIGGER_HOLD_S) {
-            zeroHoldDone = true;
-            turret.zero(); // current position = forward; soft limits now count from here
+        // Seen > 0.025 s lifts (a ball at 1150 rpm only passes the sensor for a moment), losing it lowers (same thirds, then limp). Edge-triggered so GP1 Triangle still works
+        boolean pollenNow = pollen.isPollenAtSensor();
+        if (!pollenNow) pollenTimer.reset();
+        boolean pollenSeen = pollenTimer.seconds() > POLLEN_SEEN_TIME;
+        if (pollenSeen != pollenHeld) {
+            pollenHeld = pollenSeen;
+            adjustableIntakeUp = pollenSeen;
+            adjustableIntakeTimer.reset();
         }
-        // Odometry reset with the robot parked in the garden
-        if (gamepad2.dpadDownWasPressed()) localizer.setPose(RED_GARDEN);
-        if (gamepad2.dpadUpWasPressed()) localizer.setPose(BLUE_GARDEN);
-        localizer.update();
-        Pose pose = localizer.state().pose();
-        if (turretManual) {
-            turret.manual((gamepad2.left_bumper ? MANUAL_TURRET_POWER : 0) - (gamepad2.right_bumper ? MANUAL_TURRET_POWER : 0));
+
+        // Aim from the odo table; in override GP2 moves hood and turret by hand, starting from there
+        AimTable.Aim aim = otherGoal ? table.lookupOther(pose, alliance) : table.lookup(pose, alliance);
+        if (gamepad2.bWasPressed()) override = !override;
+        // read every loop so presses outside override aren't replayed later
+        boolean hoodDown = gamepad2.leftBumperWasPressed(), hoodUp = gamepad2.rightBumperWasPressed();
+        if (override) {
+            if (hoodDown) hoodDeg -= OVERRIDE_HOOD_STEP_DEG;
+            if (hoodUp) hoodDeg += OVERRIDE_HOOD_STEP_DEG;
+            turretDeg -= gamepad2.right_stick_x * OVERRIDE_TURRET_RATE * dt; // stick right = turret right (- deg)
         } else {
-            turret.update(pose, turretTracking);
+            hoodDeg = aim == null ? HOOD_START_DEG : aim.hoodDeg;
+            turretDeg = aim == null ? 0 : aim.turretDeg;
         }
-        if (shotStarted) {
-            shotStarted = false;
-            shotSnapshot = String.format("%s | tags %s(%d) | tx %.1f | angle %.1f / target %.1f | pose %.1f, %.1f, %.1f",
-                    turret.getMode(), turret.getCamera().getTagIds(), turret.getCamera().getTagCount(),
-                    turret.getCamera().getTx(), turret.getAngleDeg(), turret.getTarget(),
-                    pose.x(), pose.y(), Math.toDegrees(pose.heading()));
-            shotModes.clear();
-            shotMaxError = 0;
-            shotMinTags = Integer.MAX_VALUE;
-        }
-        if (transfer.isOn()) { // balls can leave any time in the 1 s transfer
-            shotModes.add(turret.getMode());
-            shotMaxError = Math.max(shotMaxError, Math.abs(turret.getError()));
-            shotMinTags = Math.min(shotMinTags, turret.getCamera().getTagCount());
-        }
+        turret.setMaxPower(override ? Turret.MAX_POWER / 2 : Turret.MAX_POWER); // manual turret at half speed
+        hoodDeg = Range.clip(hoodDeg, AimTable.HOOD_MIN_DEG, AimTable.HOOD_MAX_DEG);
+        hood.setPosition(AimTable.hoodServo(hoodDeg));
+        turret.setTargetDegrees(turretDeg); // clipped to the soft limits
+        turretDeg = turret.getTargetDegrees(); // so the stick can't wind the target past a limit
+        shooter.setVelocity(aim == null ? SHOOTER_VELOCITY : aim.velocity);
+
         shooter.update();
-        intake.update();
+        turret.update();
+        flowerIntake.update();
+        // Idles slowly backwards only while the shooter is on; fully stopped otherwise
+        if (!sequenceActive) transfer.setOffPower(!flag ? -0.475 : 0);
         transfer.update();
-        adjustableIntake.update();
+        if (adjustableIntakeUp) {
+            adjustableIntake.setPosition(ADJUSTABLE_INTAKE_UP);
+            if (adjustableIntakeLimp) {
+                adjustableIntake.setPwmEnable(); // powered again only to lift
+                adjustableIntakeLimp = false;
+            }
+        } else if (adjustableIntakeTimer.seconds() >= 2 * ADJUSTABLE_INTAKE_STEP_DELAY + ADJUSTABLE_INTAKE_LIMP_DELAY) {
+            // All the way down: cut power so it goes limp
+            if (!adjustableIntakeLimp) {
+                adjustableIntake.setPwmDisable();
+                adjustableIntakeLimp = true;
+            }
+        } else {
+            // Down in thirds: 1/3 right away, 2/3 after 0.25 s, full after 0.5 s
+            int step = Math.min(3, 1 + (int) (adjustableIntakeTimer.seconds() / ADJUSTABLE_INTAKE_STEP_DELAY));
+            adjustableIntake.setPosition(ADJUSTABLE_INTAKE_UP + (ADJUSTABLE_INTAKE_DOWN - ADJUSTABLE_INTAKE_UP) * step / 3);
+        }
 
         double shooterError = shooter.getVelocity() - shooter.getActualVelocity();
         if (shooter.isOn() && spinUpTime < 0 && Math.abs(shooterError) < SPIN_UP_TOLERANCE) {
             spinUpTime = spinUpTimer.seconds();
         }
 
+        // Green = flywheel at speed and turret on a target the soft limits didn't cut; red otherwise
+        boolean ready = shooter.isOn() && Math.abs(shooterError) <= READY_VELOCITY_TOLERANCE && !turret.wasClipped()
+                && !turret.isCutOff() && Math.abs(turret.getTargetDegrees() - turret.getDegrees()) <= READY_TURRET_TOLERANCE_DEG;
+        rgbIndicator.setPosition(ready ? LIGHT_GREEN : LIGHT_RED);
+
+        if (gamepad2.aWasPressed()) {
+
+        }
+
         telemetry.addData("Left Stick", "drive / strafe");
         telemetry.addData("Right Stick X", "turn (" + TURN_SCALE + ")");
         telemetry.addData("R2 (hold) - slow mode", slowMode);
         telemetry.addData("Cross - shooter", shooter.isOn());
-        telemetry.addData("Circle - intakes", intake.isOn());
+        telemetry.addData("Circle - intake", unjamming ? "UNJAMMING (reversed)" : "");
         telemetry.addData("Square - transfer", transfer.isOn());
-        telemetry.addData("R1 - adjustable intake", adjustableIntake.getPosition());
+        telemetry.addData("GP2 B - aim override", override ? "ON (GP2 L1/R1 hood 5 deg, right stick X turret)" : "off (table)");
+        telemetry.addData("Goal (follows field half)", alliance + (otherGoal ? " mirrored goal (y > 72)" : " recorded goal (y < 72)"));
+        telemetry.addData("GP2 dpad - re-localize", "L near-left  R near-right  U far-right  D far-left");
+        telemetry.addData("Pose", String.format("x %.1f  y %.1f  h %.1f", pose.x(), pose.y(), Math.toDegrees(pose.heading())));
+        telemetry.addData("Aim table", aim == null ? "EMPTY, using defaults" : table.rows().size() + " rows");
+        telemetry.addData("Hood", "%.1f deg (servo %.3f)", hoodDeg, AimTable.hoodServo(hoodDeg));
+        telemetry.addData("Turret target / actual", "%.1f / %.1f deg%s", turret.getTargetDegrees(), turret.getDegrees(),
+                turret.wasClipped() ? "  AT SOFT LIMIT" : "");
+        if (turret.isCutOff()) telemetry.addLine("TURRET CUT OFF: passed " + Turret.CUTOFF_DEG + " deg. Restart the OpMode.");
+        telemetry.addData("GP2 Triangle - flower intake", flowerIntake.isOn() ? (flowerIntake.isLimp() ? "DOWN (limp)" : "DOWN") : "UP");
+        telemetry.addData("GP1 Triangle - adjustable intake", adjustableIntakeUp ? "UP" : adjustableIntakeLimp ? "DOWN (limp)" : "DOWN");
+        telemetry.addData("Pollen sensor", (pollenNow ? "SEEN" : "clear") + (pollenHeld ? " (lifted)" : ""));
+        telemetry.addData("Shot ready (light)", ready ? "GREEN" : "RED");
         telemetry.addData("Shooter target velocity", shooter.getVelocity());
         telemetry.addData("Shooter actual velocity", "%.1f", shooter.getActualVelocity());
         telemetry.addData("Shooter error", "%.1f", shooterError);
         telemetry.addData("Shooter spin-up time", !shooter.isOn() ? "off"
                 : spinUpTime < 0 ? String.format("spinning up... %.2f s", spinUpTimer.seconds())
                 : String.format("%.2f s", spinUpTime));
-        if (turret.isEncoderFault()) telemetry.addLine("!!! TURRET ENCODER FAULT: turret stopped, restart OpMode !!!");
-        if (turret.isAtLimit()) telemetry.addLine("!!! TURRET AT SOFT LIMIT !!!");
-        telemetry.addData("Alliance", turret.getAlliance());
-        telemetry.addData("GP2 Cross - turret tracking", turretTracking ? "ON" : "OFF (hold forward)");
-        telemetry.addData("GP2 L1/R1 - manual turret (left/right)", turretManual ? "MANUAL" : "auto");
-        telemetry.addLine("GP2 hold L2 - back to auto track | hold R2 - zero turret (point forward first)");
-        telemetry.addLine("GP2 Dpad Down - odo to RED garden | Dpad Up - odo to BLUE garden");
-        telemetry.addData("Turret mode", turret.getMode());
-        // Red: 34-37 = audience-side cell, 30-33 = far cell. Blue: 38-41 = audience side, 42-45 = far.
-        telemetry.addData("Camera tags used (count)", "%s(%d)", turret.getCamera().getTagIds(), turret.getCamera().getTagCount());
-        telemetry.addData("Last shot (at X)", shotSnapshot);
-        if (!shotModes.isEmpty()) telemetry.addData("Last shot during transfer", "modes %s | max error %.1f deg | min tags %d",
-                shotModes, shotMaxError, shotMinTags);
-        telemetry.addData("Robot pose x / y / heading (deg)", "%.1f / %.1f / %.1f", pose.x(), pose.y(), Math.toDegrees(pose.heading()));
-        telemetry.addData("Aim correction (deg)", "%.1f", turret.getAimCorrection(pose));
-        telemetry.addData("Turret angle / target (deg)", "%.1f / %.1f", turret.getAngleDeg(), turret.getTarget());
         telemetry.update();
     }
 }
