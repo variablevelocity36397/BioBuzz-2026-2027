@@ -24,7 +24,7 @@ import org.firstinspires.ftc.teamcode.teleop.Teleop;
 
 /**
  * Red nectar side with mechanisms, same format as RedNectarSolo. Shoots the preload at the start, takes the garden
- * (same garden paths as RedNectarSolo), shoots at the shoot pose (flower intake drops as that feed starts), intakes
+ * (same garden paths as RedNectarSolo), waits SHOOT_WAIT at the shoot pose and shoots (flower intake drops as that feed starts), intakes
  * the flower with the out/in/out wiggle, lifts the flower intake and shoots again at the shoot pose, then parks.
  * Aims every loop from the odo aim table like TeleOp. Adjustable intake lifts on pollen like TeleOp. Init: turret must face front (zeroed there).
  */
@@ -33,6 +33,7 @@ public class RedNectarAuto extends OpMode {
     private static final double SPIN_UP_TOLERANCE = 20; // ticks/s; spin-up ends inside this...
     private static final double SPIN_UP_TIMEOUT = 3;    // ...or this many s after the shooter turned on
     private static final double AT_SPEED_HOLD = 0.2;    // s the shooter must stay inside SPIN_UP_TOLERANCE before spin-up counts as done
+    private static final double PRELOAD_AT_SPEED_HOLD = 0.4; // s, same but for the preload (first) shot
     private static final double EARLY_SPIN_UP = 1.75;   // s before the end of the path into a shot the shooter turns on
     private static final double AFTER_FEED_WAIT = 0.5;  // s after the transfer stops before the next path
     private static final double TRANSFER_IDLE = -0.475; // transfer runs backwards whenever the intake is on
@@ -41,11 +42,12 @@ public class RedNectarAuto extends OpMode {
     private static final double POLLEN_SEEN_TIME = 0.025;     // s pollen must be seen before the intake lifts (same as TeleOp)
     private static final double INTAKE_FLOWER_TIMEOUT = 3;    // s; an intake flower / wiggle move not done by then moves on
     private static final double GARDEN_TIMEOUT = 1;           // s; the garden path not done by then holds where it is and moves on
-    private static final double WIGGLE_DISTANCE = 3.5;        // in, out-and-back at the flower; must match flowerOut
+    private static final double WIGGLE_DISTANCE = 3;          // in, backed out (+x) from where the intake path stopped
     private static final int WIGGLE_LEGS = 3;                 // out, in, out
+    private static final double SHOOT_WAIT = 5;               // s waited at the shoot pose (after the garden) before that shot
 
     private enum State {
-        SPIN_UP, FEED, AFTER_FEED, PREP_GARDEN, GARDEN, GARDEN_WAIT, SHOOT, PREP_FLOWER, INTAKE_FLOWER, WIGGLE,
+        SPIN_UP, FEED, AFTER_FEED, PREP_GARDEN, GARDEN, GARDEN_WAIT, SHOOT, SHOOT_WAIT, PREP_FLOWER, INTAKE_FLOWER, WIGGLE,
         SHOOT_2, PARK, PARK_WAIT, DONE
     }
 
@@ -57,6 +59,7 @@ public class RedNectarAuto extends OpMode {
     private State afterShot;     // where to go once the current shot's feed ends
     private int shot;
     private int wiggleLeg; // 0-based leg of the WIGGLE out/in moves
+    private Pose flowerIn; // where the intake path actually stopped (short of flower if it hit the flower)
 
     private Shooter shooter;
     private Intake intake;
@@ -75,14 +78,13 @@ public class RedNectarAuto extends OpMode {
 
     private final PoseFactory poseFactory = PoseFactory.degrees();
 
-    private final Pose start = poseFactory.of(38.000, 10.300, -180);
-    private final Pose prepGarden = poseFactory.of(10.8, 30.713, 0); // garden poses same as RedNectarSolo
-    private final Pose garden = poseFactory.of(10.8, 10.00, 0);
+    private final Pose start = poseFactory.of(36.000, 10.300, -180);
+    private final Pose prepGarden = poseFactory.of(8.8, 30.713, 0); // garden poses same as RedNectarSolo
+    private final Pose garden = poseFactory.of(7.5, 10.00, 0);
     private final Pose shoot = poseFactory.of(38.000, 14.812, 0);
     private final Pose prepFlower = poseFactory.of(22.577, 48.499, 0);
-    private final Pose flower = poseFactory.of(17.100, 48.499, 0);
-    private final Pose flowerOut = poseFactory.of(20.600, 48.499, 0); // 3.5 in straight back out along the intake path
-    private final Pose park = poseFactory.of(14.770, 93.972, 0);
+    private final Pose flower = poseFactory.of(15.7, 48.399, 0);
+    private final Pose park = poseFactory.of(15.702, 93, 0);
 
     /** Spin up, feed, then go to next. */
     private void shoot(State next) {
@@ -130,7 +132,7 @@ public class RedNectarAuto extends OpMode {
     private void updateStateMachine() {
         switch (state) {
             case SPIN_UP:
-                if (atSpeedTimer.seconds() > AT_SPEED_HOLD || spinUpTimer.seconds() > SPIN_UP_TIMEOUT) setState(State.FEED);
+                if (atSpeedTimer.seconds() > (shot == 1 ? PRELOAD_AT_SPEED_HOLD : AT_SPEED_HOLD) || spinUpTimer.seconds() > SPIN_UP_TIMEOUT) setState(State.FEED);
                 break;
             case FEED: {
                 double t = timer.seconds();
@@ -151,8 +153,12 @@ public class RedNectarAuto extends OpMode {
                     setState(State.GARDEN_WAIT);
                 } else if (!follower.isBusy()) setState(State.GARDEN_WAIT);
                 break;
-            case GARDEN_WAIT:     if (timer.milliseconds() > 300) setState(State.SHOOT);        break;
-            case SHOOT:           if (!follower.isBusy()) shoot(State.PREP_FLOWER);             break;
+            case GARDEN_WAIT:     if (timer.milliseconds() > 750) setState(State.SHOOT);        break;
+            case SHOOT:           if (!follower.isBusy()) setState(State.SHOOT_WAIT);           break;
+            case SHOOT_WAIT:
+                if (timer.seconds() > SHOOT_WAIT - EARLY_SPIN_UP) shooterOn(); // spin up EARLY_SPIN_UP before the wait ends
+                if (timer.seconds() > SHOOT_WAIT) shoot(State.PREP_FLOWER);
+                break;
             case PREP_FLOWER:     if (!follower.isBusy()) setState(State.INTAKE_FLOWER);        break;
             case INTAKE_FLOWER:
             case WIGGLE: {
@@ -160,6 +166,7 @@ public class RedNectarAuto extends OpMode {
                 if (!stuck && follower.isBusy()) break;
                 if (state == State.INTAKE_FLOWER) { // intake path done: back out immediately, the out leg replaces the intake path
                     wiggleLeg = 0;
+                    flowerIn = follower.pose();
                     setState(State.WIGGLE);
                     break;
                 }
@@ -224,7 +231,7 @@ public class RedNectarAuto extends OpMode {
 
         // Early spin-up: on the paths that end in a shot, turn the shooter on once the estimated time left
         // (distance left / speed) is under EARLY_SPIN_UP. Errs early: the robot slows down at the end of a path.
-        boolean shotAtEnd = state == State.SHOOT || state == State.SHOOT_2;
+        boolean shotAtEnd = state == State.SHOOT_2; // SHOOT spins up near the end of SHOOT_WAIT instead
         if (shotAtEnd && follower.distanceToEndpoint() < EARLY_SPIN_UP * Math.abs(follower.tangentialVelocity())) shooterOn();
 
         updateStateMachine();
@@ -290,7 +297,7 @@ public class RedNectarAuto extends OpMode {
 
     public Path gardenPath() {
         return Paths.line(prepGarden, garden).linear(Math.toRadians(-90), Math.toRadians(270))
-                .with(Constants.foresightConfig.maxVelocityConstraint.at(40.0));
+                .with(Constants.foresightConfig.maxVelocityConstraint.at(30.0));
     }
 
     public Path shootPath() {
@@ -300,17 +307,18 @@ public class RedNectarAuto extends OpMode {
 
     public Path prepFlowerPath() {
         return Paths.line(shoot, prepFlower).constant(Math.toRadians(180))
-                .with(Constants.foresightConfig.maxVelocityConstraint.at(35.0));
+                .with(Constants.foresightConfig.maxVelocityConstraint.at(40.0));
     }
 
     public Path intakeFlowerPath() {
         return Paths.line(prepFlower, flower).constant(Math.toRadians(180))
-                .with(Constants.foresightConfig.maxVelocityConstraint.at(30.0));
+                .with(Constants.foresightConfig.maxVelocityConstraint.at(40.0));
     }
 
-    /** Even legs back out of the flower, odd legs drive back in; same heading as the intake path. */
+    /** Even legs back out WIGGLE_DISTANCE from where the intake stopped, odd legs drive back in; same heading as the intake path. */
     public Path wigglePath(int leg) {
-        return (leg % 2 == 0 ? Paths.line(flower, flowerOut) : Paths.line(flowerOut, flower)).constant(Math.toRadians(180))
+        Pose out = poseFactory.of(flowerIn.x() + WIGGLE_DISTANCE, flowerIn.y(), 0);
+        return (leg % 2 == 0 ? Paths.line(flowerIn, out) : Paths.line(out, flowerIn)).constant(Math.toRadians(180))
                 .with(Constants.foresightConfig.maxVelocityConstraint.at(40.0));
     }
 
