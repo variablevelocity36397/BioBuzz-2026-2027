@@ -76,7 +76,16 @@ public class RedNectarAuto extends OpMode {
     private Turret turret;
     private AimTable table;
 
-    private final PoseFactory poseFactory = PoseFactory.degrees();
+    /** Overridden by the Blue subclass. Called while fields initialize, so overrides must just return a constant. */
+    protected AimTable.Alliance alliance() { return AimTable.Alliance.RED; }
+
+    private final AimTable.Alliance alliance = alliance();
+    // Blue = red rotated 180 deg about the field center (same as AimTable.toRed); robot-relative turret angles stay the same
+    private final PoseFactory poseFactory = alliance == AimTable.Alliance.RED ? PoseFactory.degrees()
+            : PoseFactory.degrees().mirrorAroundPoint(72, 72);
+
+    /** Red path heading in degrees -> this alliance's heading in radians. */
+    private double h(double deg) { return Math.toRadians(deg) + (alliance == AimTable.Alliance.RED ? 0 : Math.PI); }
 
     private final Pose start = poseFactory.of(36.000, 10.300, -180);
     private final Pose prepGarden = poseFactory.of(8.8, 30.713, 0); // garden poses same as RedNectarSolo
@@ -210,6 +219,13 @@ public class RedNectarAuto extends OpMode {
         telemetry.update();
     }
 
+    /** Runs when the 30 s auto timer (or the driver) stops the OpMode: the last pose goes to TeleOp. */
+    @Override
+    public void stop() {
+        Teleop.autoEndPose = follower.pose();
+        Teleop.autoAlliance = alliance;
+    }
+
     @Override
     public void start() {
         adjustableIntakeTimer.reset(); // lowers from INIT to DOWN in thirds, then limp; pollen sensor from then on
@@ -222,11 +238,12 @@ public class RedNectarAuto extends OpMode {
         Pose pose = follower.pose();
 
         // Aim every loop like TeleOp: past midfield aim at our other goal (reflected across y = 72)
-        AimTable.Aim aim = pose.y() > Teleop.MIDFIELD_Y ? table.lookupOther(pose, AimTable.Alliance.RED)
-                : table.lookup(pose, AimTable.Alliance.RED);
+        AimTable.Aim aim = AimTable.toRed(pose, alliance).y() > Teleop.MIDFIELD_Y ? table.lookupOther(pose, alliance)
+                : table.lookup(pose, alliance);
         double hoodDeg = Range.clip(aim == null ? Teleop.HOOD_START_DEG : aim.hoodDeg, AimTable.HOOD_MIN_DEG, AimTable.HOOD_MAX_DEG);
         hood.setPosition(AimTable.hoodServo(hoodDeg));
-        turret.setTargetDegrees(aim == null ? 0 : aim.turretDeg); // clipped to the soft limits
+        // front once DONE: TeleOp zeroes the turret at init assuming it faces front, so it must be front by the end of auto
+        turret.setTargetDegrees(aim == null || state == State.DONE ? 0 : aim.turretDeg); // clipped to the soft limits
         shooter.setVelocity(aim == null ? Teleop.SHOOTER_VELOCITY : aim.velocity);
 
         // Early spin-up: on the paths that end in a shot, turn the shooter on once the estimated time left
@@ -292,42 +309,41 @@ public class RedNectarAuto extends OpMode {
     }
 
     public Path prepGardenPath() {
-        return Paths.line(start, prepGarden).linear(Math.toRadians(180), Math.toRadians(-90));
+        return Paths.line(start, prepGarden).linear(h(180), h(-90));
     }
 
     public Path gardenPath() {
-        return Paths.line(prepGarden, garden).linear(Math.toRadians(-90), Math.toRadians(270))
+        return Paths.line(prepGarden, garden).linear(h(-90), h(270))
                 .with(Constants.foresightConfig.maxVelocityConstraint.at(30.0));
     }
 
     public Path shootPath() {
-        return Paths.line(garden, shoot).constant(Math.toRadians(180))
+        return Paths.line(garden, shoot).constant(h(180))
                 .with(Constants.foresightConfig.maxVelocityConstraint.at(40.0));
     }
 
     public Path prepFlowerPath() {
-        return Paths.line(shoot, prepFlower).constant(Math.toRadians(180))
+        return Paths.line(shoot, prepFlower).constant(h(180))
                 .with(Constants.foresightConfig.maxVelocityConstraint.at(40.0));
     }
 
     public Path intakeFlowerPath() {
-        return Paths.line(prepFlower, flower).constant(Math.toRadians(180))
+        return Paths.line(prepFlower, flower).constant(h(180))
                 .with(Constants.foresightConfig.maxVelocityConstraint.at(40.0));
     }
 
     /** Even legs back out WIGGLE_DISTANCE from where the intake stopped, odd legs drive back in; same heading as the intake path. */
     public Path wigglePath(int leg) {
-        Pose out = poseFactory.of(flowerIn.x() + WIGGLE_DISTANCE, flowerIn.y(), 0);
-        return (leg % 2 == 0 ? Paths.line(flowerIn, out) : Paths.line(out, flowerIn)).constant(Math.toRadians(180))
+        Pose out = flowerIn.withX(flowerIn.x() + (alliance == AimTable.Alliance.RED ? WIGGLE_DISTANCE : -WIGGLE_DISTANCE)); // flowerIn is already in this alliance's frame
+        return (leg % 2 == 0 ? Paths.line(flowerIn, out) : Paths.line(out, flowerIn)).constant(h(180))
                 .with(Constants.foresightConfig.maxVelocityConstraint.at(40.0));
     }
 
     public Path shoot2Path() {
-        return Paths.line(flower, shoot).constant(Math.toRadians(180));
+        return Paths.line(flower, shoot).constant(h(180));
     }
 
     public Path parkPath() {
-        return Paths.line(shoot, park).constant(Math.toRadians(180))
-                .with(Constants.foresightConfig.maxVelocityConstraint.at(40.0));
+        return Paths.line(shoot, park).constant(h(180));
     }
 }

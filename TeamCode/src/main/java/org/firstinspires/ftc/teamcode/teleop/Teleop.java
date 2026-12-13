@@ -66,6 +66,10 @@ public class Teleop extends OpMode {
     // turret swings between goals while driving along midfield, too big = keeps aiming at the old goal a bit past the line
     public static final double MIDFIELD_Y = 72, MIDFIELD_DEADBAND = 3;
 
+    // Set by the autos' stop() (static = survives into the next OpMode); TeleOp starts here once, then clears it
+    public static Pose autoEndPose;
+    public static AimTable.Alliance autoAlliance; // same, the alliance the auto ran as
+
     private MecanumDrive drive;
     private Shooter shooter;
     private final ElapsedTime spinUpTimer = new ElapsedTime();
@@ -73,7 +77,7 @@ public class Teleop extends OpMode {
     private DcMotorEx intake;
     private static final double INTAKE_JAM_AMPS = 7; // forward intake at or over this...
     private static final double INTAKE_JAM_TIME = 0.1; // ...for this many s straight = jam
-    private static final double INTAKE_UNJAM_TIME = 0.08; // s reversed before running forward again
+    private static final double INTAKE_UNJAM_TIME = 0.07; // s reversed before running forward again
     private boolean unjamming;
     private final ElapsedTime unjamTimer = new ElapsedTime();
     private final ElapsedTime jamTimer = new ElapsedTime(); // time the current has been at/over the limit
@@ -119,6 +123,7 @@ public class Teleop extends OpMode {
         turret = new Turret(hardwareMap); // zeroes here: turret must face front
         rgbIndicator = hardwareMap.get(Servo.class, "rgbIndicator");
         table = new AimTable();
+        if (autoAlliance != null) alliance = autoAlliance; // dpad can still change it in init
     }
 
     @Override
@@ -127,13 +132,16 @@ public class Teleop extends OpMode {
         if (gamepad1.dpadRightWasPressed() || gamepad2.dpadRightWasPressed()) alliance = AimTable.Alliance.RED;
         telemetry.addLine("Turret must face FRONT now (zeroed at init). Robot on the garden start pose.");
         telemetry.addData("Alliance (dpad left = blue, right = red)", alliance);
+        telemetry.addData("Start pose", autoEndPose != null ? "end of auto " + autoEndPose : "garden start (no auto ran)");
         telemetry.addData("Aim table rows", table.rows().size());
         telemetry.update();
     }
 
     @Override
     public void start() {
-        localizer.setPose(alliance.start);
+        localizer.setPose(autoEndPose != null ? autoEndPose : alliance.start);
+        autoEndPose = null;
+        autoAlliance = null; // a later TeleOp run (practice) starts from the garden again
         loopTimer.reset();
 
     }
@@ -148,10 +156,10 @@ public class Teleop extends OpMode {
         // read all four every loop so an unread press isn't replayed next loop
         boolean dl = gamepad2.dpadLeftWasPressed(), dr = gamepad2.dpadRightWasPressed(),
                 du = gamepad2.dpadUpWasPressed(), dd = gamepad2.dpadDownWasPressed();
-        Pose corner = dl ? new Pose(14, 10.9, Math.toRadians(90))       // near left = red start
-                : dr ? new Pose(130, 10.9, Math.toRadians(90))          // near right
-                : du ? new Pose(130, 133.1, Math.toRadians(-90))        // far right
-                : dd ? new Pose(14, 133.1, Math.toRadians(-90))         // far left
+        Pose corner = dr ? new Pose(10.1, 13.7, Math.toRadians(90))     // near left = red garden (start)
+                : dl ? new Pose(10.1, 130.3, Math.toRadians(-90))         // far left = our other garden, same x, still red side
+                : du ? new Pose(133.9, 130.3, Math.toRadians(-90))        // far right
+                : dd ? new Pose(133.9, 13.7, Math.toRadians(90))          // near right
                 : null;
         if (corner != null) localizer.setPose(AimTable.toRed(corner, alliance)); // toRed is its own inverse
         localizer.update();
@@ -295,7 +303,7 @@ public class Teleop extends OpMode {
         telemetry.addData("Square - transfer", transfer.isOn());
         telemetry.addData("GP2 B - aim override", override ? "ON (GP2 L1/R1 hood 5 deg, right stick X turret)" : "off (table)");
         telemetry.addData("Goal (follows field half)", alliance + (otherGoal ? " mirrored goal (y > 72)" : " recorded goal (y < 72)"));
-        telemetry.addData("GP2 dpad - re-localize", "L near-left  R near-right  U far-right  D far-left");
+        telemetry.addData("GP2 dpad - re-localize", "R red garden  L other garden (far left)  U far-right  D near-right");
         telemetry.addData("Pose", String.format("x %.1f  y %.1f  h %.1f", pose.x(), pose.y(), Math.toDegrees(pose.heading())));
         telemetry.addData("Aim table", aim == null ? "EMPTY, using defaults" : table.rows().size() + " rows");
         telemetry.addData("Hood", "%.1f deg (servo %.3f)", hoodDeg, AimTable.hoodServo(hoodDeg));

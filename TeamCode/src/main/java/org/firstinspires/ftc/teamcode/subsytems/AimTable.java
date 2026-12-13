@@ -29,8 +29,8 @@ public class AimTable {
     public enum Alliance {
         // Garden start poses. Red faces +y (90, "forward" in the visualizer). Was 180 until 2026-12-05, which turned the
         // whole odo frame 90 deg (rows recorded then were converted). Blue = red rotated 180 deg about (72, 72).
-        RED(new Pose(14, 10.9, Math.toRadians(90))),
-        BLUE(new Pose(130, 133.1, Math.toRadians(-90)));
+        RED(new Pose(10.1, 13.6, Math.toRadians(90))), // measured 2026-12-12, was (14, 10.9) then (10.1, 13.7); table rows shifted to match
+        BLUE(new Pose(133.9, 130.4, Math.toRadians(-90)));
 
         public final Pose start;
 
