@@ -18,7 +18,7 @@ import java.util.ArrayDeque;
 public class Turret {
     // Soft limits: past these the turret rips or tangles its wiring. Never widen or bypass.
     public static final double MIN_DEG = -180;
-    public static final double MAX_DEG = 120;
+    public static final double MAX_DEG = 110;
     // Measured-angle cutoff: if the real angle passes this, power is cut until restart (catches a runaway,
     // e.g. motor direction opposite to the encoder, which the target clip above can't stop)
     // OFF for now (user request 2026-12-05). Soft limits above still clip the target; true = turn the cutoff back on

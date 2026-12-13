@@ -40,9 +40,13 @@ public class Teleop extends OpMode {
     // GUESS: deg the turret may be off its target and still count as aimed; too small = light flickers red while
     // the turret settles/wobbles, too big = light goes green while still visibly off target
     private static final double READY_TURRET_TOLERANCE_DEG = 3;
-    private static final double LIGHT_RED = 0.279, LIGHT_GREEN = 0.5; // goBILDA RGB indicator servo positions
+    // GUESS: deg from a soft limit the measured turret angle counts as "at the limit" (orange light); too small = turret
+    // parked at the limit (stops a bit short) shows red instead of orange, too big = orange while still clear of the limit
+    private static final double LIMIT_LIGHT_TOLERANCE_DEG = 2;
+    private static final double LIGHT_RED = 0.279, LIGHT_ORANGE = 0.333, LIGHT_GREEN = 0.5; // goBILDA RGB indicator servo positions
+    public static final double TRANSFER_POWER = 0.9; // transfer feed power, TeleOp and autos
     public static final double FLOWER_INTAKE_UP = 0.8;
-    public static final double FLOWER_INTAKE_DOWN = 0.2;
+    public static final double FLOWER_INTAKE_DOWN = 0.4;
     // GUESS: s after going down before the flower intake goes limp; too short = goes limp before it reaches the bottom,
     // too long = holds a bit longer
     public static final double FLOWER_INTAKE_LIMP_DELAY = 0.5;
@@ -102,7 +106,7 @@ public class Teleop extends OpMode {
         drive = new MecanumDrive(hardwareMap);
         shooter = new Shooter(hardwareMap, SHOOTER_VELOCITY, 0); // fixed velocity, no step
         intake = hardwareMap.get(DcMotorEx.class, "intake");
-        transfer = new MotorToggle(hardwareMap, "transfer", true, 0.8); // feeds at 0.8; idle power set each loop
+        transfer = new MotorToggle(hardwareMap, "transfer", true, TRANSFER_POWER); // feeds at TRANSFER_POWER; idle power set each loop
         // Moves to the start position during init
         flowerIntake = new ServoToggle(hardwareMap.get(Servo.class, "flowerintake2"), FLOWER_INTAKE_UP, FLOWER_INTAKE_DOWN,
                 FLOWER_INTAKE_LIMP_DELAY); // limp once down
@@ -271,10 +275,13 @@ public class Teleop extends OpMode {
             spinUpTime = spinUpTimer.seconds();
         }
 
-        // Green = flywheel at speed and turret on a target the soft limits didn't cut; red otherwise
+        // Orange = turret at/past a soft limit (measured) or asked past one; else green = flywheel at speed and turret on target; red otherwise
+        double turretDegNow = turret.getDegrees();
+        boolean atLimit = turret.wasClipped() || turretDegNow >= Turret.MAX_DEG - LIMIT_LIGHT_TOLERANCE_DEG
+                || turretDegNow <= Turret.MIN_DEG + LIMIT_LIGHT_TOLERANCE_DEG;
         boolean ready = shooter.isOn() && Math.abs(shooterError) <= READY_VELOCITY_TOLERANCE && !turret.wasClipped()
                 && !turret.isCutOff() && Math.abs(turret.getTargetDegrees() - turret.getDegrees()) <= READY_TURRET_TOLERANCE_DEG;
-        rgbIndicator.setPosition(ready ? LIGHT_GREEN : LIGHT_RED);
+        rgbIndicator.setPosition(atLimit ? LIGHT_ORANGE : ready ? LIGHT_GREEN : LIGHT_RED);
 
         if (gamepad2.aWasPressed()) {
 
